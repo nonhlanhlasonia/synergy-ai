@@ -1,0 +1,165 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { ArrowRight, FileText, MessagesSquare, PenLine, ShieldCheck } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import {
+  createThread,
+  getProfile,
+  getWorkspaceStats,
+  listDocuments,
+  listDrafts,
+} from "@/lib/workspace.functions";
+
+export const Route = createFileRoute("/_authenticated/dashboard")({
+  head: () => ({
+    meta: [
+      { title: "Overview — Kaya workspace" },
+      { name: "description", content: "Your assistant threads, analysed documents and drafts." },
+      { property: "og:title", content: "Overview — Kaya workspace" },
+      { property: "og:description", content: "Your assistant threads, analysed documents and drafts." },
+    ],
+  }),
+  component: Dashboard,
+});
+
+function Dashboard() {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const profileFn = useServerFn(getProfile);
+  const statsFn = useServerFn(getWorkspaceStats);
+  const docsFn = useServerFn(listDocuments);
+  const draftsFn = useServerFn(listDrafts);
+  const createThreadFn = useServerFn(createThread);
+
+  const profile = useQuery({ queryKey: ["profile"], queryFn: () => profileFn() });
+  const stats = useQuery({ queryKey: ["stats"], queryFn: () => statsFn() });
+  const docs = useQuery({ queryKey: ["documents"], queryFn: () => docsFn() });
+  const drafts = useQuery({ queryKey: ["drafts"], queryFn: () => draftsFn() });
+
+  const startThread = useMutation({
+    mutationFn: () => createThreadFn(),
+    onSuccess: (thread) => {
+      queryClient.invalidateQueries({ queryKey: ["threads"] });
+      navigate({ to: "/assistant/$threadId", params: { threadId: thread.id } });
+    },
+    onError: () => toast.error("Couldn't start a new conversation."),
+  });
+
+  const firstName = profile.data?.full_name?.split(" ")[0];
+
+  return (
+    <div className="mx-auto max-w-5xl px-6 py-10 md:py-14">
+      <p className="rule-label">Your workspace</p>
+      <h1 className="mt-3 text-4xl md:text-5xl">
+        {firstName ? `Good day, ${firstName}.` : "Good day."}
+      </h1>
+      <p className="mt-3 max-w-lg text-muted-foreground">
+        Three tools, one workspace: talk it through, make sense of a document, or get the writing
+        done.
+      </p>
+
+      <div className="mt-10 grid gap-4 sm:grid-cols-3">
+        <StatCard label="Conversations" value={stats.data?.threads} />
+        <StatCard label="Documents analysed" value={stats.data?.documents} />
+        <StatCard label="Drafts written" value={stats.data?.drafts} />
+      </div>
+
+      <div className="mt-10 grid gap-4 md:grid-cols-3">
+        <button
+          onClick={() => startThread.mutate()}
+          disabled={startThread.isPending}
+          className="paper-card group p-6 text-left transition-colors hover:border-primary/50"
+        >
+          <MessagesSquare className="size-5 text-primary" />
+          <h2 className="mt-4 text-xl">Start a conversation</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Leave policy, tender steps, a difficult email — think it through with the assistant.
+          </p>
+          <span className="mt-4 inline-flex items-center gap-1 text-sm text-primary">
+            {startThread.isPending ? <Spinner /> : <>New thread <ArrowRight className="size-4" /></>}
+          </span>
+        </button>
+
+        <Link to="/documents" className="paper-card group p-6 transition-colors hover:border-primary/50">
+          <FileText className="size-5 text-primary" />
+          <h2 className="mt-4 text-xl">Analyse a document</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Summary, action items with owners, and the risks worth flagging.
+          </p>
+          <span className="mt-4 inline-flex items-center gap-1 text-sm text-primary">
+            Open analyser <ArrowRight className="size-4" />
+          </span>
+        </Link>
+
+        <Link to="/compose" className="paper-card group p-6 transition-colors hover:border-primary/50">
+          <PenLine className="size-5 text-primary" />
+          <h2 className="mt-4 text-xl">Draft something</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Notices, client emails, memos and minutes in the tone you choose.
+          </p>
+          <span className="mt-4 inline-flex items-center gap-1 text-sm text-primary">
+            Open studio <ArrowRight className="size-4" />
+          </span>
+        </Link>
+      </div>
+
+      <div className="mt-12 grid gap-8 md:grid-cols-2">
+        <section>
+          <h2 className="text-2xl">Recent documents</h2>
+          <ul className="mt-4 space-y-2">
+            {docs.data?.slice(0, 4).map((doc) => (
+              <li key={doc.id} className="paper-card px-4 py-3">
+                <p className="text-sm font-medium">{doc.title}</p>
+                <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{doc.summary}</p>
+              </li>
+            ))}
+            {docs.data?.length === 0 && (
+              <li className="text-sm text-muted-foreground">Nothing analysed yet.</li>
+            )}
+          </ul>
+        </section>
+
+        <section>
+          <h2 className="text-2xl">Recent drafts</h2>
+          <ul className="mt-4 space-y-2">
+            {drafts.data?.slice(0, 4).map((draft) => (
+              <li key={draft.id} className="paper-card px-4 py-3">
+                <p className="text-sm font-medium">{draft.content_type}</p>
+                <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{draft.brief}</p>
+              </li>
+            ))}
+            {drafts.data?.length === 0 && (
+              <li className="text-sm text-muted-foreground">Nothing drafted yet.</li>
+            )}
+          </ul>
+        </section>
+      </div>
+
+      <div className="paper-card mt-12 flex gap-4 p-6">
+        <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" />
+        <div>
+          <h2 className="text-xl">How Kaya handles responsibility</h2>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            Kaya won't invent legislation, case numbers or figures, and it flags what needs a human
+            check. It avoids repeating ID numbers, banking or medical details, and it notes bias
+            risk when output touches hiring or performance. Everything it produces is a draft for
+            you to review — not a decision, and not legal, tax or medical advice.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ label, value }: { label: string; value: number | undefined }) {
+  return (
+    <div className="paper-card px-5 py-4">
+      <p className="rule-label">{label}</p>
+      <p className="mt-2 font-display text-4xl">{value ?? "—"}</p>
+    </div>
+  );
+}

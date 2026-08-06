@@ -1,0 +1,70 @@
+import { createOpenAI } from "@ai-sdk/openai";
+
+const GATEWAY_BASE_URL = "https://ai.gateway.lovable.dev/v1";
+const RUN_ID_HEADER = "X-Lovable-AIG-Run-ID";
+
+export type RunIdFetch = {
+  fetch: typeof fetch;
+  getRunId: () => string | undefined;
+};
+
+/**
+ * Wraps fetch so the run id the gateway mints is captured and resent on
+ * follow-up calls within the same request. Never mint a run id in app code.
+ */
+export function createLovableAiGatewayRunIdFetch(initialRunId?: string): RunIdFetch {
+  let runId = initialRunId;
+
+  const wrapped: typeof fetch = async (input, init) => {
+    const headers = new Headers(init?.headers);
+    if (runId) headers.set(RUN_ID_HEADER, runId);
+    const response = await fetch(input, { ...init, headers });
+    const returned = response.headers.get(RUN_ID_HEADER);
+    if (returned) runId = returned;
+    return response;
+  };
+
+  return { fetch: wrapped, getRunId: () => runId };
+}
+
+export function getLovableAiGatewayRunId(request: Request): string | undefined {
+  return request.headers.get(RUN_ID_HEADER) ?? undefined;
+}
+
+export function withLovableAiGatewayRunIdHeader(response: Response, runIdFetch: RunIdFetch) {
+  const runId = runIdFetch.getRunId();
+  if (runId) response.headers.set(RUN_ID_HEADER, runId);
+  return response;
+}
+
+/** OpenAI Responses-API provider pointed at the Lovable AI Gateway. */
+export function createLovableResponsesProvider(apiKey: string, runIdFetch: RunIdFetch) {
+  return createOpenAI({
+    baseURL: GATEWAY_BASE_URL,
+    apiKey,
+    headers: {
+      "Lovable-API-Key": apiKey,
+      "X-Lovable-AIG-SDK": "vercel-ai-sdk",
+    },
+    fetch: runIdFetch.fetch,
+  });
+}
+
+export const DEFAULT_MODEL = "openai/gpt-5.6-sol";
+
+export function requireLovableApiKey(): string {
+  const key = process.env["LOVABLE_API_KEY"];
+  if (!key) throw new Error("Missing LOVABLE_API_KEY");
+  return key;
+}
+
+/** Shared responsible-AI framing applied to every assistant surface. */
+export const RESPONSIBLE_AI_CLAUSE = `
+Responsible use rules you must always follow:
+- You are an assistant, not a decision maker. Never present output as legal, tax, medical or final HR determinations; recommend a qualified human reviewer for those.
+- Be explicit about uncertainty. If the supplied material does not contain the answer, say so instead of inventing facts, figures, names, dates, case numbers or legislation.
+- Never fabricate South African legal citations, BCEA/POPIA clauses, CCMA outcomes or SARS rules. Refer to them only in general terms and advise verification.
+- Minimise personal information. Do not repeat ID numbers, bank details, medical details or home addresses back to the user; refer to them generically (e.g. "the employee's ID number").
+- Flag bias risk in anything that ranks, screens or evaluates people, and keep language neutral.
+- Write in clear South African English (organisation, labour, programme, ZAR amounts as "R1 500").
+`.trim();
